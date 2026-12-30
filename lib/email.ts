@@ -1,6 +1,10 @@
 import 'server-only';
 import nodemailer from 'nodemailer';
 import { env } from './env';
+import { smtpSendWorker } from './smtp-worker';
+
+// En Cloudflare Workers nodemailer no logra conectarse: se usa el envío SMTP directo con sockets.
+const onWorkers = () => typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
 
 type Mail = { to: string; subject: string; html: string; text: string; replyTo?: string };
 export type MailProvider = 'smtp' | 'resend';
@@ -56,6 +60,10 @@ async function send(m: Mail, provider: MailProvider | null): Promise<Omit<MailRe
       const s = env.smtp();
       // Las contraseñas de aplicación de Gmail se muestran en grupos con espacios; Gmail no los admite.
       const pass = /gmail\.com$/i.test(s.host) ? s.pass.replace(/\s+/g, '') : s.pass;
+      if (onWorkers()) {
+        const r = await smtpSendWorker({ host: s.host, port: s.port, user: s.user, pass, from, to: m.to, subject: m.subject, html: m.html, text: m.text, replyTo: m.replyTo });
+        return { ok: true, response: r.response, messageId: r.messageId, accepted: [m.to], rejected: [] };
+      }
       const t = nodemailer.createTransport({
         host: s.host,
         port: s.port,
